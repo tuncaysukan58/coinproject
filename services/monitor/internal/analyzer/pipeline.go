@@ -19,6 +19,7 @@ import (
 	"cryptoradar/monitor/internal/binance"
 	"cryptoradar/monitor/internal/config"
 	"cryptoradar/monitor/internal/dexscreener"
+	"cryptoradar/monitor/internal/filter"
 	"cryptoradar/monitor/internal/notifier"
 	"cryptoradar/monitor/internal/ollama"
 	"cryptoradar/monitor/internal/storage"
@@ -27,6 +28,7 @@ import (
 // Pipeline, tick akisini analize donusturen orkestratordur.
 type Pipeline struct {
 	cfg      config.AnalysisConfig
+	filter   *filter.Gate
 	client   *ollama.Client
 	store    *storage.Store      // nil ise persistence kapali (yalnizca loglanir)
 	notifier *notifier.Client    // nil ise Telegram bildirimi kapali
@@ -42,9 +44,10 @@ type Pipeline struct {
 
 // New, yeni bir analiz pipeline'i olusturur. store, notify ve dex nil olabilir;
 // nil olanlar icin ilgili adim (persistence / bildirim / on-chain) atlanir.
-func New(cfg config.AnalysisConfig, client *ollama.Client, store *storage.Store, notify *notifier.Client, dex *dexscreener.Client, logger *slog.Logger) *Pipeline {
+func New(cfg config.AnalysisConfig, gate *filter.Gate, client *ollama.Client, store *storage.Store, notify *notifier.Client, dex *dexscreener.Client, logger *slog.Logger) *Pipeline {
 	return &Pipeline{
 		cfg:      cfg,
+		filter:   gate,
 		client:   client,
 		store:    store,
 		notifier: notify,
@@ -84,6 +87,10 @@ func (p *Pipeline) Run(ctx context.Context, in <-chan binance.CoinData) {
 // coin yanlislikla "analiz edildi" sayilip cooldown'a girmez.
 func (p *Pipeline) shouldAnalyze(coin binance.CoinData) bool {
 	if !p.cfg.Enabled {
+		return false
+	}
+
+	if p.filter != nil && !p.filter.AllowAnalyze(coin.Symbol) {
 		return false
 	}
 
@@ -150,7 +157,7 @@ func (p *Pipeline) dispatch(ctx context.Context, coin binance.CoinData) {
 		)
 
 		p.persist(ctx, coin, result, onchain)
-		p.notify(ctx, coin, result)
+		p.notify(ctx, coin, result, onchain)
 	}()
 }
 
@@ -209,12 +216,30 @@ func (p *Pipeline) persist(ctx context.Context, coin binance.CoinData, result ol
 
 // notify, analiz sonucunu (varsa) bot servisine gonderir. notifier nil ise
 // atlanir. Gonderim hatasi analiz akisini durdurmaz; yalnizca loglanir.
-func (p *Pipeline) notify(ctx context.Context, coin binance.CoinData, result ollama.Analysis) {
+func (p *Pipeline) notify(ctx context.Context, coin binance.CoinData, result ollama.Analysis, onchain *dexscreener.OnChainData) {
 	if p.notifier == nil {
 		return
 	}
-	if err := p.notifier.Notify(ctx, coin, result); err != nil {
+	if p.filter != nil && !p.filter.AllowNotify(coin.Symbol, coin.ChangePct) {
+		p.logger.Debug("bildirim filtrelendi",
+			"symbol", coin.Symbol,
+			"change_pct", round2(coin.ChangePct),
+		)
+		return
+	}
+
+	chainID, dexID := "", ""
+	if onchain != nil {
+		chainID, dexID = onchain.ChainID, onchain.DexID
+	}
+
+	if err := p.notifier.Notify(ctx, coin, result, chainID, dexID); err != nil {
 		p.logger.Warn("bildirim gonderilemedi", "symbol", coin.Symbol, "hata", err)
+		return
+	}
+
+	if p.filter != nil {
+		p.filter.RecordNotify(coin.Symbol)
 	}
 }
 

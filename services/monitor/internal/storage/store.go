@@ -63,7 +63,7 @@ func New(cfg config.DatabaseConfig, logger *slog.Logger) (*Store, error) {
 
 // migrate, semayi gorm AutoMigrate ile gunceller (tablo/sutun/index).
 func (s *Store) migrate() error {
-	if err := s.db.AutoMigrate(&AnalysisRecord{}); err != nil {
+	if err := s.db.AutoMigrate(&AnalysisRecord{}, &PriceAlertRecord{}, &WatchlistEntry{}); err != nil {
 		return fmt.Errorf("migration basarisiz: %w", err)
 	}
 	return nil

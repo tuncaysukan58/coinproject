@@ -7,31 +7,77 @@ AI destekli analiz sistemi. Polyglot mikroservis mimarisi.
 
 | Servis | Dil/Stack | Sorumluluk |
 |--------|-----------|------------|
-| `services/monitor` | Go | Binance WS'ten canli veri, anomali tespiti, Ollama analizi |
-| `backend` | Laravel + Filament + PostgreSQL | Analiz persistence + gorsellestirme paneli |
-| `services/bot` | Node.js | Telegram anlik bildirim |
+| `services/monitor` | Go | Binance WS, anomali, Ollama, PostgreSQL, bildirim |
+| `backend` | Laravel + Filament | Panel, watchlist, fiyat alarmlari, dashboard |
+| `services/bot` | Node.js | Telegram bildirim (R/R, stop, inline butonlar) |
 
 ## Veri Akisi
 
 ```
-Binance WS ─▶ [Go monitor] ─▶ Ollama (llama3.1) ─▶ analiz (JSON)
-                                   │
-                                   ├─▶ Laravel API ─▶ PostgreSQL ─▶ Filament panel
-                                   └─▶ Node.js bot ─▶ Telegram
+Binance WS -> [Go monitor] -> Ollama -> analiz JSON
+                    |              |
+                    |              +-> PostgreSQL -> Filament panel
+                    |              +-> Node.js bot -> Telegram kanal
+                    +-> Fiyat alarmi izleyici
 ```
 
-## Baslangic
+## Docker ile otomatik calistirma (onerilen)
 
-Su an aktif olan tek calisir servis Go monitor'dur:
+**Gereksinim:** Docker Desktop acik
+
+```powershell
+copy .env.docker.example .env
+# .env -> TELEGRAM_BOT_TOKEN ve TELEGRAM_CHAT_ID doldur
+docker compose up -d --build
+```
+
+veya:
+
+```powershell
+.\docker-up.ps1
+```
+
+Tum servisler `restart: unless-stopped` ile PC acilisinda otomatik kalkar.
+
+| Adres | Aciklama |
+|-------|----------|
+| http://localhost:8000/admin | Filament panel |
+| http://localhost:3001/health | Bot |
+| http://localhost:11434 | Ollama (Docker icinde) |
+| localhost:5433 | PostgreSQL |
+
+**Panel:** `admin@cryptoradar.local` / `password`
+
+**Ilk calistirma:** Ollama model indirimi 5-15 dk surebilir. Takip:
+```powershell
+docker compose logs -f ollama-init monitor
+```
+
+**Durdur:** `docker compose down`
+
+## Manuel calistirma (gelistirme)
 
 ```bash
-cd services/monitor
-cp .env.example .env
-go mod tidy
-go run .
+# 1) Postgres (docker veya yerel)
+docker compose up -d postgres
+
+# 2) Bot
+cd services/bot && npm start
+
+# 3) Monitor
+cd services/monitor && go run .
+
+# 4) Panel
+cd backend && php artisan serve
 ```
 
-## Guvenlik Ilkesi
+## Yeni ozellikler
 
-Tum API anahtarlari ve gizli degerler servis bazinda `.env` dosyalarinda
-tutulur, koda **asla** gomulmez ve `.gitignore` ile repo disinda kalir.
+- **Telegram:** Alis/satis/stop, R/R orani, Binance + TradingView + DexScreener butonlari
+- **Watchlist:** Filament'ten sembol ekle; `FILTER_WATCHLIST_ONLY=true` ile sadece onlari izle
+- **Filtreler:** `dip` / `pump` / `both`, gunluk bildirim limiti
+- **Dashboard:** Bugunku analizler, yuksek skorlar, aktif alarmlar, son sinyaller tablosu
+
+## Guvenlik
+
+API anahtarlari `.env` dosyalarinda tutulur, repoya commit edilmez.

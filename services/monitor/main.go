@@ -5,27 +5,25 @@
 // Ilk asama hedefi: kararli, yeniden baglanabilen, asenkron bir veri akisi.
 //
 // Veri akisi:
-//   Binance WS ─▶ CoinData kanali ─▶ analiz pipeline (anomali gate)
-//                                      └─▶ Ollama (llama3.1) ─▶ Analysis
-//
-// Sonraki asamalar (yol haritasi):
-//   - Laravel API'ye POST + PostgreSQL persistence (gorm)
-//   - Telegram bildirimi (Node.js bot)
-//   - DexScreener on-chain veri (liquidity/holders)
+//   Binance WS ─▶ fan-out ─┬─▶ analiz pipeline (anomali + Ollama)
+//                          └─▶ fiyat alarmi izleyici (panel kurallari)
 package main
 
 import (
 	"context"
 	"os/signal"
+	"sync"
 	"syscall"
 
 	"cryptoradar/monitor/internal/analyzer"
 	"cryptoradar/monitor/internal/binance"
 	"cryptoradar/monitor/internal/config"
 	"cryptoradar/monitor/internal/dexscreener"
+	"cryptoradar/monitor/internal/filter"
 	"cryptoradar/monitor/internal/logger"
 	"cryptoradar/monitor/internal/notifier"
 	"cryptoradar/monitor/internal/ollama"
+	"cryptoradar/monitor/internal/pricealert"
 	"cryptoradar/monitor/internal/storage"
 )
 
@@ -74,11 +72,20 @@ func main() {
 	// Telegram bildirim istemcisi (opsiyonel). Kapaliysa nil birakilir.
 	var notify *notifier.Client
 	if cfg.Notify.Enabled {
-		notify = notifier.NewClient(cfg.Notify)
+		notify = notifier.NewClient(cfg.Notify, cfg.Filter)
 		log.Info("Telegram bildirimi aktif", "url", cfg.Notify.URL)
 	} else {
 		log.Info("bildirim kapali (NOTIFY_ENABLED=false)")
 	}
+
+	gate := filter.New(cfg.Filter)
+	log.Info("bildirim filtreleri",
+		"watchlist_only", cfg.Filter.WatchlistOnly,
+		"env_watchlist", len(cfg.Filter.WatchlistSymbols),
+		"direction", cfg.Filter.Direction,
+		"daily_limit", cfg.Filter.DailyNotifyLimit,
+		"stop_loss_pct", cfg.Filter.StopLossPct,
+	)
 
 	// DexScreener on-chain zenginlestirme (opsiyonel).
 	var dex *dexscreener.Client
@@ -91,7 +98,11 @@ func main() {
 
 	// Ollama analiz pipeline'i: anomali adaylarini suzup llama3.1'e gonderir.
 	ollamaClient := ollama.NewClient(cfg.Ollama)
-	pipeline := analyzer.New(cfg.Analysis, ollamaClient, store, notify, dex, log)
+	pipeline := analyzer.New(cfg.Analysis, gate, ollamaClient, store, notify, dex, log)
+
+	if store != nil {
+		go analyzer.RunWatchlistReloader(ctx, store, gate, cfg.Filter, log)
+	}
 
 	// Modeli onceden bellege yukle (soguk start'i ilk analizden once yapariz).
 	// Hata olursa servis yine de calisir; analizler o an basarisiz loglanir.
@@ -108,9 +119,54 @@ func main() {
 	// pipeline uzerinden gelen veriyi tuketir. Asenkron veri akisi boyle saglanir.
 	go client.Run(ctx)
 
-	// Pipeline, WS Updates() kanalini dinler; ctx iptalinde devam eden
-	// analizleri bekleyip (drain) doner.
-	pipeline.Run(ctx, client.Updates())
+	// Tek WS kanalini analiz pipeline ve fiyat alarmi izleyicisine dagit.
+	pipeCh := make(chan binance.CoinData, 1024)
+	alertCh := make(chan binance.CoinData, 1024)
+
+	go func() {
+		defer close(pipeCh)
+		defer close(alertCh)
+		for coin := range client.Updates() {
+			select {
+			case pipeCh <- coin:
+			default:
+			}
+			select {
+			case alertCh <- coin:
+			default:
+			}
+		}
+	}()
+
+	var wg sync.WaitGroup
+
+	wg.Add(1)
+	go func() {
+		defer wg.Done()
+		pipeline.Run(ctx, pipeCh)
+	}()
+
+	// Fiyat alarmlari: DB + notify aktifken calisir.
+	if store != nil && notify != nil {
+		watcher := pricealert.New(store, notify, log)
+		wg.Add(1)
+		go func() {
+			defer wg.Done()
+			log.Info("fiyat alarmi izleyici aktif")
+			watcher.Run(ctx, alertCh)
+		}()
+	} else {
+		log.Info("fiyat alarmlari kapali (DB veya NOTIFY gerekli)")
+		// alertCh'yi bosalt ki fan-out bloklamasin
+		wg.Add(1)
+		go func() {
+			defer wg.Done()
+			for range alertCh {
+			}
+		}()
+	}
+
+	wg.Wait()
 
 	log.Info("servis kapatildi, gule gule")
 }

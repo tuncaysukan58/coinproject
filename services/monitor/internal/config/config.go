@@ -21,10 +21,21 @@ type Config struct {
 	Binance  BinanceConfig
 	Ollama   OllamaConfig
 	Analysis AnalysisConfig
+	Filter   FilterConfig
 	Database DatabaseConfig
 	Notify   NotifyConfig
 	Dex      DexConfig
 	LogLevel string
+}
+
+// FilterConfig, watchlist ve bildirim filtreleri.
+type FilterConfig struct {
+	WatchlistOnly      bool     // true ise yalnizca watchlist'teki semboller
+	WatchlistSymbols   []string // env'den virgulle ayrilmis yedek liste
+	Direction          string   // both | dip | pump
+	DailyNotifyLimit   int      // sembol basina gunluk bildirim limiti (0=sinirsiz)
+	StopLossPct        float64  // stop-loss yuzdesi (alis alti)
+	WatchlistReload    time.Duration
 }
 
 // DexConfig, DexScreener on-chain veri zenginlestirmesi icin ayarlar.
@@ -119,6 +130,13 @@ func Load() (*Config, error) {
 			Enabled:       getEnvBool("ANALYSIS_ENABLED", true),
 			MaxConcurrent: getEnvInt("ANALYSIS_MAX_CONCURRENT", 1),
 		},
+		Filter: FilterConfig{
+			WatchlistOnly:    getEnvBool("FILTER_WATCHLIST_ONLY", false),
+			WatchlistSymbols: parseCSV(getEnv("WATCHLIST", "")),
+			Direction:        strings.ToLower(getEnv("FILTER_DIRECTION", "both")),
+			DailyNotifyLimit: getEnvInt("FILTER_DAILY_NOTIFY_LIMIT", 3),
+			StopLossPct:      4,
+		},
 		Database: DatabaseConfig{
 			Enabled:  getEnvBool("DB_ENABLED", false),
 			Host:     getEnv("DB_HOST", "localhost"),
@@ -176,7 +194,36 @@ func Load() (*Config, error) {
 		return nil, err
 	}
 
+	if cfg.Filter.StopLossPct, err = getEnvFloat("FILTER_STOP_LOSS_PCT", 4.0); err != nil {
+		return nil, err
+	}
+	if cfg.Filter.WatchlistReload, err = getEnvDuration("FILTER_WATCHLIST_RELOAD", 30*time.Second); err != nil {
+		return nil, err
+	}
+
+	switch cfg.Filter.Direction {
+	case "both", "dip", "pump":
+	default:
+		cfg.Filter.Direction = "both"
+	}
+
 	return cfg, nil
+}
+
+func parseCSV(raw string) []string {
+	raw = strings.TrimSpace(raw)
+	if raw == "" {
+		return nil
+	}
+	parts := strings.Split(raw, ",")
+	out := make([]string, 0, len(parts))
+	for _, p := range parts {
+		p = strings.ToUpper(strings.TrimSpace(p))
+		if p != "" {
+			out = append(out, p)
+		}
+	}
+	return out
 }
 
 func getEnv(key, fallback string) string {

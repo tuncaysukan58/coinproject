@@ -6,7 +6,7 @@
 import "dotenv/config";
 import express from "express";
 import { createTelegram } from "./telegram.js";
-import { formatAnalysis } from "./format.js";
+import { formatAnalysis, formatPriceAlert, buildAnalysisKeyboard } from "./format.js";
 
 const PORT = Number(process.env.PORT || 3001);
 const MIN_SCORE = Number(process.env.NOTIFY_MIN_SCORE || 0);
@@ -24,23 +24,37 @@ app.get("/health", (_req, res) => {
 });
 
 app.post("/notify", async (req, res) => {
-  const analysis = req.body;
+  const body = req.body;
 
-  if (!analysis || !analysis.symbol) {
+  if (!body || !body.symbol) {
     return res.status(400).json({ error: "symbol alani zorunlu" });
   }
 
-  const score = Number(analysis.score ?? 0);
+  // Fiyat alarmi: skor filtresi uygulanmaz.
+  if (body.type === "price_alert") {
+    try {
+      await telegram.sendMessage(formatPriceAlert(body));
+      console.log(`[alert] gonderildi: ${body.symbol} ${body.side} @ ${body.current_price}`);
+      return res.json({ sent: true });
+    } catch (err) {
+      console.error(`[alert] hata (${body.symbol}):`, err.message);
+      return res.status(502).json({ error: err.message });
+    }
+  }
+
+  const score = Number(body.score ?? 0);
   if (score < MIN_SCORE) {
     return res.json({ skipped: true, reason: `skor ${score} < esik ${MIN_SCORE}` });
   }
 
   try {
-    await telegram.sendMessage(formatAnalysis(analysis));
-    console.log(`[notify] gonderildi: ${analysis.symbol} (skor ${score})`);
+    await telegram.sendMessage(formatAnalysis(body), {
+      replyMarkup: buildAnalysisKeyboard(body),
+    });
+    console.log(`[notify] gonderildi: ${body.symbol} (skor ${score})`);
     return res.json({ sent: true });
   } catch (err) {
-    console.error(`[notify] hata (${analysis.symbol}):`, err.message);
+    console.error(`[notify] hata (${body.symbol}):`, err.message);
     return res.status(502).json({ error: err.message });
   }
 });

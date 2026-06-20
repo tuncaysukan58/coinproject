@@ -1,16 +1,24 @@
-# CryptoRadar - gelistirme altyapisi
+# CryptoRadar - tam stack (otomatik baslatma)
 #
-# Yerel makinede zaten 5432'de bir PostgreSQL calisiyor olabilir; cakismamak
-# icin bu container host tarafinda 5433'u kullanir.
-#   Baslat:  docker compose up -d
-#   Durdur:  docker compose down
+# Kurulum (Windows PowerShell):
+#   copy .env.docker.example .env
+#   notepad .env    # TELEGRAM_BOT_TOKEN ve TELEGRAM_CHAT_ID doldur
+#   docker compose up -d --build
 #
-# services/monitor/.env icinde:
-#   DB_ENABLED=true
-#   DB_PORT=5433
-#   DB_USER=cryptoradar
-#   DB_PASSWORD=cryptoradar
-#   DB_NAME=cryptoradar
+# Durum:
+#   docker compose ps
+#   docker compose logs -f monitor
+#
+# Durdur:
+#   docker compose down
+#
+# Servisler (otomatik restart: unless-stopped):
+#   Panel:    http://localhost:8000/admin
+#   Bot:      http://localhost:3001/health
+#   Ollama:   http://localhost:11434
+#   Postgres: localhost:5433
+#
+# Panel: admin@cryptoradar.local / password
 
 services:
   postgres:
@@ -18,18 +26,142 @@ services:
     container_name: cryptoradar-postgres
     restart: unless-stopped
     environment:
-      POSTGRES_USER: cryptoradar
-      POSTGRES_PASSWORD: cryptoradar
-      POSTGRES_DB: cryptoradar
+      POSTGRES_USER: ${POSTGRES_USER:-cryptoradar}
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:-cryptoradar}
+      POSTGRES_DB: ${POSTGRES_DB:-cryptoradar}
     ports:
       - "5433:5432"
     volumes:
       - cryptoradar_pgdata:/var/lib/postgresql/data
     healthcheck:
-      test: ["CMD-SHELL", "pg_isready -U cryptoradar -d cryptoradar"]
+      test: ["CMD-SHELL", "pg_isready -U ${POSTGRES_USER:-cryptoradar} -d ${POSTGRES_DB:-cryptoradar}"]
+      interval: 5s
+      timeout: 5s
+      retries: 12
+      start_period: 10s
+
+  ollama:
+    image: ollama/ollama:latest
+    container_name: cryptoradar-ollama
+    restart: unless-stopped
+    ports:
+      - "11434:11434"
+    volumes:
+      - ollama_data:/root/.ollama
+    healthcheck:
+      test: ["CMD-SHELL", "ollama list >/dev/null 2>&1 || wget -qO- http://127.0.0.1:11434/api/tags >/dev/null 2>&1"]
+      interval: 15s
+      timeout: 10s
+      retries: 10
+      start_period: 30s
+
+  ollama-init:
+    image: alpine:3.20
+    container_name: cryptoradar-ollama-init
+    restart: "no"
+    depends_on:
+      ollama:
+        condition: service_healthy
+    volumes:
+      - ./docker/ollama-init.sh:/ollama-init.sh:ro
+    environment:
+      OLLAMA_HOST: http://ollama:11434
+      OLLAMA_MODEL: ${OLLAMA_MODEL:-llama3.2:3b}
+    entrypoint: ["/bin/sh", "-c", "apk add --no-cache wget >/dev/null 2>&1 && sh /ollama-init.sh"]
+
+  bot:
+    build:
+      context: ./services/bot
+    container_name: cryptoradar-bot
+    restart: unless-stopped
+    ports:
+      - "3001:3001"
+    environment:
+      PORT: 3001
+      TELEGRAM_BOT_TOKEN: ${TELEGRAM_BOT_TOKEN:-}
+      TELEGRAM_CHAT_ID: ${TELEGRAM_CHAT_ID:-}
+      NOTIFY_MIN_SCORE: ${NOTIFY_MIN_SCORE:-70}
+    healthcheck:
+      test: ["CMD-SHELL", "wget -qO- http://127.0.0.1:3001/health | grep -q ok"]
       interval: 10s
       timeout: 5s
-      retries: 5
+      retries: 8
+      start_period: 20s
+
+  backend:
+    build:
+      context: ./backend
+    container_name: cryptoradar-backend
+    restart: unless-stopped
+    ports:
+      - "8000:8000"
+    depends_on:
+      postgres:
+        condition: service_healthy
+    environment:
+      APP_NAME: ${APP_NAME:-CryptoRadar}
+      APP_ENV: ${APP_ENV:-production}
+      APP_KEY: ${APP_KEY:-}
+      APP_DEBUG: ${APP_DEBUG:-false}
+      APP_URL: ${APP_URL:-http://localhost:8000}
+      LOG_CHANNEL: stderr
+      SESSION_DRIVER: file
+      CACHE_STORE: file
+      QUEUE_CONNECTION: sync
+      DB_CONNECTION: pgsql
+      DB_HOST: postgres
+      DB_PORT: 5432
+      DB_DATABASE: ${POSTGRES_DB:-cryptoradar}
+      DB_USERNAME: ${POSTGRES_USER:-cryptoradar}
+      DB_PASSWORD: ${POSTGRES_PASSWORD:-cryptoradar}
+      RUN_SEED: ${RUN_SEED:-true}
+
+  monitor:
+    build:
+      context: ./services/monitor
+    container_name: cryptoradar-monitor
+    restart: unless-stopped
+    depends_on:
+      postgres:
+        condition: service_healthy
+      bot:
+        condition: service_healthy
+      ollama:
+        condition: service_healthy
+      ollama-init:
+        condition: service_completed_successfully
+    environment:
+      LOG_LEVEL: info
+      BINANCE_WS_URL: wss://stream.binance.com:9443/ws
+      BINANCE_STREAM: "!miniTicker@arr"
+      OLLAMA_URL: http://ollama:11434
+      OLLAMA_MODEL: ${OLLAMA_MODEL:-llama3.2:3b}
+      OLLAMA_TIMEOUT: ${OLLAMA_TIMEOUT:-180s}
+      OLLAMA_KEEP_ALIVE: 10m
+      ANALYSIS_ENABLED: "true"
+      ANALYSIS_MIN_CHANGE_PCT: ${ANALYSIS_MIN_CHANGE_PCT:-5}
+      ANALYSIS_MIN_QUOTE_VOL: ${ANALYSIS_MIN_QUOTE_VOL:-1000000}
+      ANALYSIS_COOLDOWN: ${ANALYSIS_COOLDOWN:-5m}
+      ANALYSIS_MAX_CONCURRENT: 1
+      DB_ENABLED: "true"
+      DB_HOST: postgres
+      DB_PORT: 5432
+      DB_USER: ${POSTGRES_USER:-cryptoradar}
+      DB_PASSWORD: ${POSTGRES_PASSWORD:-cryptoradar}
+      DB_NAME: ${POSTGRES_DB:-cryptoradar}
+      DB_SSLMODE: disable
+      DB_TIMEZONE: Europe/Istanbul
+      NOTIFY_ENABLED: "true"
+      NOTIFY_URL: http://bot:3001/notify
+      NOTIFY_TIMEOUT: 10s
+      DEX_ENABLED: ${DEX_ENABLED:-true}
+      FILTER_WATCHLIST_ONLY: ${FILTER_WATCHLIST_ONLY:-false}
+      WATCHLIST: ${WATCHLIST:-BTCUSDT,ETHUSDT,SOLUSDT}
+      FILTER_DIRECTION: ${FILTER_DIRECTION:-both}
+      FILTER_DAILY_NOTIFY_LIMIT: ${FILTER_DAILY_NOTIFY_LIMIT:-3}
+      FILTER_STOP_LOSS_PCT: ${FILTER_STOP_LOSS_PCT:-4}
+      FILTER_WATCHLIST_RELOAD: 30s
 
 volumes:
   cryptoradar_pgdata:
+  ollama_data:
