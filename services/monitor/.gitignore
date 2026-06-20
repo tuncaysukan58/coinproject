@@ -1,0 +1,18 @@
+# Ortam degiskenleri - GIZLI, asla commit'lenmez
+.env
+.env.local
+*.env
+
+# Derlenmis binary'ler
+/bin/
+*.exe
+monitor
+
+# Go calisma dosyalari
+*.test
+*.out
+vendor/
+
+# Editor
+.idea/
+.vscode/

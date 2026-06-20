@@ -1,0 +1,35 @@
+# CryptoRadar - gelistirme altyapisi
+#
+# Yerel makinede zaten 5432'de bir PostgreSQL calisiyor olabilir; cakismamak
+# icin bu container host tarafinda 5433'u kullanir.
+#   Baslat:  docker compose up -d
+#   Durdur:  docker compose down
+#
+# services/monitor/.env icinde:
+#   DB_ENABLED=true
+#   DB_PORT=5433
+#   DB_USER=cryptoradar
+#   DB_PASSWORD=cryptoradar
+#   DB_NAME=cryptoradar
+
+services:
+  postgres:
+    image: postgres:16-alpine
+    container_name: cryptoradar-postgres
+    restart: unless-stopped
+    environment:
+      POSTGRES_USER: cryptoradar
+      POSTGRES_PASSWORD: cryptoradar
+      POSTGRES_DB: cryptoradar
+    ports:
+      - "5433:5432"
+    volumes:
+      - cryptoradar_pgdata:/var/lib/postgresql/data
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U cryptoradar -d cryptoradar"]
+      interval: 10s
+      timeout: 5s
+      retries: 5
+
+volumes:
+  cryptoradar_pgdata:
