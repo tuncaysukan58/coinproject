@@ -27,8 +27,9 @@ import (
 
 // Pipeline, tick akisini analize donusturen orkestratordur.
 type Pipeline struct {
-	cfg      config.AnalysisConfig
-	filter   *filter.Gate
+	cfg         config.AnalysisConfig
+	stopLossPct float64
+	filter      *filter.Gate
 	client   *ollama.Client
 	store    *storage.Store      // nil ise persistence kapali (yalnizca loglanir)
 	notifier *notifier.Client    // nil ise Telegram bildirimi kapali
@@ -44,10 +45,11 @@ type Pipeline struct {
 
 // New, yeni bir analiz pipeline'i olusturur. store, notify ve dex nil olabilir;
 // nil olanlar icin ilgili adim (persistence / bildirim / on-chain) atlanir.
-func New(cfg config.AnalysisConfig, gate *filter.Gate, client *ollama.Client, store *storage.Store, notify *notifier.Client, dex *dexscreener.Client, logger *slog.Logger) *Pipeline {
+func New(cfg config.AnalysisConfig, filterCfg config.FilterConfig, gate *filter.Gate, client *ollama.Client, store *storage.Store, notify *notifier.Client, dex *dexscreener.Client, logger *slog.Logger) *Pipeline {
 	return &Pipeline{
-		cfg:      cfg,
-		filter:   gate,
+		cfg:         cfg,
+		stopLossPct: filterCfg.StopLossPct,
+		filter:      gate,
 		client:   client,
 		store:    store,
 		notifier: notify,
@@ -193,7 +195,13 @@ func (p *Pipeline) persist(ctx context.Context, coin binance.CoinData, result ol
 		Risk:      result.Risk,
 		Summary:   result.Summary,
 		Model:     result.Model,
+		Outcome:   storage.OutcomePending,
 	}
+
+	plan := binance.BuildTradePlan(coin, p.stopLossPct)
+	rec.BuyPrice = plan.Buy
+	rec.SellPrice = plan.Sell
+	rec.StopPrice = plan.Stop
 
 	if onchain != nil {
 		rec.OnChain = true

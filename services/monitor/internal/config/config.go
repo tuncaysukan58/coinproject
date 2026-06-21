@@ -25,7 +25,19 @@ type Config struct {
 	Database DatabaseConfig
 	Notify   NotifyConfig
 	Dex      DexConfig
+	Outcome  OutcomeConfig
 	LogLevel string
+}
+
+// OutcomeConfig, sinyal isabet takibi ayarlari.
+type OutcomeConfig struct {
+	Enabled     bool
+	BinanceREST string        // ornek: https://api.binance.com
+	EvalAfter   time.Duration // sinyalden sonra bekle (ornek: 1h)
+	Window      time.Duration // degerlendirme penceresi (ornek: 24h)
+	Interval    time.Duration // kontrol araligi
+	BatchSize   int
+	Timeout     time.Duration
 }
 
 // FilterConfig, watchlist ve bildirim filtreleri.
@@ -155,6 +167,11 @@ func Load() (*Config, error) {
 			Enabled: getEnvBool("DEX_ENABLED", false),
 			BaseURL: getEnv("DEX_BASE_URL", "https://api.dexscreener.com"),
 		},
+		Outcome: OutcomeConfig{
+			Enabled:     getEnvBool("OUTCOME_ENABLED", true),
+			BinanceREST: getEnv("BINANCE_REST_URL", "https://api.binance.com"),
+			BatchSize:   getEnvInt("OUTCOME_BATCH_SIZE", 20),
+		},
 	}
 
 	var err error
@@ -199,6 +216,22 @@ func Load() (*Config, error) {
 	}
 	if cfg.Filter.WatchlistReload, err = getEnvDuration("FILTER_WATCHLIST_RELOAD", 30*time.Second); err != nil {
 		return nil, err
+	}
+
+	if cfg.Outcome.EvalAfter, err = getEnvDuration("OUTCOME_EVAL_AFTER", time.Hour); err != nil {
+		return nil, err
+	}
+	if cfg.Outcome.Window, err = getEnvDuration("OUTCOME_WINDOW", 24*time.Hour); err != nil {
+		return nil, err
+	}
+	if cfg.Outcome.Interval, err = getEnvDuration("OUTCOME_CHECK_INTERVAL", 15*time.Minute); err != nil {
+		return nil, err
+	}
+	if cfg.Outcome.Timeout, err = getEnvDuration("OUTCOME_TIMEOUT", 10*time.Second); err != nil {
+		return nil, err
+	}
+	if cfg.Outcome.BatchSize < 1 {
+		cfg.Outcome.BatchSize = 20
 	}
 
 	switch cfg.Filter.Direction {

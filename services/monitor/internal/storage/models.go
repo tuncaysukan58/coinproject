@@ -34,6 +34,15 @@ type AnalysisRecord struct {
 	DexVolume24h float64 `gorm:"column:dex_volume_24h"`
 	Buys24h      int     `gorm:"column:buys_24h"`
 	Sells24h     int     `gorm:"column:sells_24h"`
+
+	// --- Islem plani + sinyal sonucu (backtest) ---
+	BuyPrice          float64    `gorm:"column:buy_price"`
+	SellPrice         float64    `gorm:"column:sell_price"`
+	StopPrice         float64    `gorm:"column:stop_price"`
+	Outcome           string     `gorm:"column:outcome;size:16;index;default:pending"`
+	OutcomeNote       string     `gorm:"column:outcome_note;type:text"`
+	OutcomeProfitPct  float64    `gorm:"column:outcome_profit_pct"`
+	OutcomeCheckedAt  *time.Time `gorm:"column:outcome_checked_at"`
 }
 
 // TableName, gorm icin tablo adini sabitler.

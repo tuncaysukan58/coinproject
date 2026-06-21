@@ -70,6 +70,44 @@ class AnalysisInfolist
                         TextEntry::make('model')->label('Model')->placeholder('-'),
                     ]),
 
+                Section::make('İşlem Planı')
+                    ->columns(3)
+                    ->schema([
+                        TextEntry::make('buy_price')->label('Alış hedefi')->placeholder('—'),
+                        TextEntry::make('sell_price')->label('Satış hedefi')->placeholder('—'),
+                        TextEntry::make('stop_price')->label('Stop')->placeholder('—'),
+                    ]),
+
+                Section::make('Sinyal Sonucu')
+                    ->columns(3)
+                    ->schema([
+                        TextEntry::make('outcome')
+                            ->label('Durum')
+                            ->badge()
+                            ->formatStateUsing(fn ($record): string => $record->outcomeLabel())
+                            ->color(fn (string $state): string => match ($state) {
+                                'win' => 'success',
+                                'loss' => 'danger',
+                                'expired' => 'gray',
+                                default => 'warning',
+                            }),
+
+                        TextEntry::make('outcome_profit_pct')
+                            ->label('Gerçekleşen %')
+                            ->formatStateUsing(fn ($state): string => $state !== null ? sprintf('%+.2f%%', (float) $state) : '—')
+                            ->color(fn ($state): string => (float) $state >= 0 ? 'success' : 'danger'),
+
+                        TextEntry::make('outcome_checked_at')
+                            ->label('Kontrol zamanı')
+                            ->dateTime('d.m.Y H:i:s')
+                            ->placeholder('—'),
+
+                        TextEntry::make('outcome_note')
+                            ->label('Detay')
+                            ->columnSpanFull()
+                            ->placeholder('Henüz değerlendirilmedi'),
+                    ]),
+
                 Section::make('On-Chain (DexScreener)')
                     ->columns(3)
                     ->visible(fn ($record): bool => (bool) ($record->on_chain ?? false))

@@ -19,8 +19,14 @@ class CryptoStatsOverview extends StatsOverviewWidget
     protected function getStats(): array
     {
         $today = Analysis::query()->whereDate('created_at', today());
+        $hitRate = Analysis::hitRatePercent();
 
         return [
+            Stat::make('İsabet Oranı', $hitRate !== null ? $hitRate.'%' : '—')
+                ->description('Kazanan / (kazanan + stop)')
+                ->descriptionIcon('heroicon-m-check-badge')
+                ->color($hitRate !== null && $hitRate >= 50 ? 'success' : 'warning'),
+
             Stat::make('Bugünkü Analiz', (string) $today->count())
                 ->description('Son 24 saat taraması')
                 ->descriptionIcon('heroicon-m-signal')

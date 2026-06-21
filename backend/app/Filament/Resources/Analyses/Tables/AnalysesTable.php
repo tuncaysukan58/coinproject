@@ -41,6 +41,34 @@ class AnalysesTable
                         default => 'danger',
                     }),
 
+                TextColumn::make('outcome')
+                    ->label('Sonuç')
+                    ->badge()
+                    ->formatStateUsing(fn ($record): string => $record->outcomeLabel())
+                    ->color(fn (?string $state): string => match ($state) {
+                        'win' => 'success',
+                        'loss' => 'danger',
+                        'expired' => 'gray',
+                        default => 'warning',
+                    })
+                    ->sortable(),
+
+                TextColumn::make('buy_price')
+                    ->label('Alış')
+                    ->toggleable()
+                    ->formatStateUsing(fn ($state): string => $state ? rtrim(rtrim(number_format((float) $state, 8), '0'), '.') : '—'),
+
+                TextColumn::make('sell_price')
+                    ->label('Satış')
+                    ->toggleable()
+                    ->formatStateUsing(fn ($state): string => $state ? rtrim(rtrim(number_format((float) $state, 8), '0'), '.') : '—'),
+
+                TextColumn::make('outcome_profit_pct')
+                    ->label('Kâr %')
+                    ->toggleable()
+                    ->formatStateUsing(fn ($state): string => $state !== null && $state != 0 ? sprintf('%+.2f%%', (float) $state) : '—')
+                    ->color(fn ($state): string => (float) $state >= 0 ? 'success' : 'danger'),
+
                 TextColumn::make('risk')
                     ->label('Risk')
                     ->badge()
@@ -106,6 +134,15 @@ class AnalysesTable
                     ->toggleable(isToggledHiddenByDefault: true),
             ])
             ->filters([
+                SelectFilter::make('outcome')
+                    ->label('Sonuç')
+                    ->options([
+                        'win' => 'Tuttu ✓',
+                        'loss' => 'Stop ✗',
+                        'expired' => 'Belirsiz',
+                        'pending' => 'Bekliyor',
+                    ]),
+
                 SelectFilter::make('risk')
                     ->label('Risk')
                     ->options([

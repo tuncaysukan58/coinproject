@@ -23,6 +23,7 @@ import (
 	"cryptoradar/monitor/internal/logger"
 	"cryptoradar/monitor/internal/notifier"
 	"cryptoradar/monitor/internal/ollama"
+	"cryptoradar/monitor/internal/outcome"
 	"cryptoradar/monitor/internal/pricealert"
 	"cryptoradar/monitor/internal/storage"
 )
@@ -98,13 +99,13 @@ func main() {
 
 	// Ollama analiz pipeline'i: anomali adaylarini suzup llama3.1'e gonderir.
 	ollamaClient := ollama.NewClient(cfg.Ollama)
-	pipeline := analyzer.New(cfg.Analysis, gate, ollamaClient, store, notify, dex, log)
+	pipeline := analyzer.New(cfg.Analysis, cfg.Filter, gate, ollamaClient, store, notify, dex, log)
 
 	if store != nil {
 		go analyzer.RunWatchlistReloader(ctx, store, gate, cfg.Filter, log)
 	}
 
-	// Modeli onceden bellege yukle (soguk start'i ilk analizden once yapariz).
+	// Modeli onceden bellege yukle
 	// Hata olursa servis yine de calisir; analizler o an basarisiz loglanir.
 	if cfg.Analysis.Enabled {
 		log.Info("Ollama modeli isitiliyor (ilk yukleme biraz surebilir)...", "model", cfg.Ollama.Model)
@@ -139,6 +140,19 @@ func main() {
 	}()
 
 	var wg sync.WaitGroup
+
+	if store != nil && cfg.Outcome.Enabled {
+		evaluator := outcome.NewEvaluator(store, cfg.Outcome, cfg.Filter)
+		wg.Add(1)
+		go func() {
+			defer wg.Done()
+			log.Info("sinyal isabet takibi aktif",
+				"eval_after", cfg.Outcome.EvalAfter,
+				"window", cfg.Outcome.Window,
+			)
+			evaluator.Run(ctx, log)
+		}()
+	}
 
 	wg.Add(1)
 	go func() {
