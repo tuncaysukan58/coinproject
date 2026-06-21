@@ -16,7 +16,12 @@ WORKDIR /app
 
 COPY --from=vendor /app .
 
-RUN chmod +x /app/docker/entrypoint.sh \
+ENV APP_KEY=base64:tpDrbMeELFQ2jvs0RIuSedMPvrtYEcjPTw+bF64IGh4=
+ENV APP_ENV=production
+
+RUN rm -f bootstrap/cache/packages.php bootstrap/cache/services.php bootstrap/cache/config.php \
+    && php artisan package:discover --ansi \
+    && chmod +x /app/docker/entrypoint.sh \
     && mkdir -p storage/logs storage/framework/cache storage/framework/sessions storage/framework/views bootstrap/cache \
     && chmod -R 775 storage bootstrap/cache
 

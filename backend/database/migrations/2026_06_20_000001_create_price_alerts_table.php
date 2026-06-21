@@ -8,6 +8,10 @@ return new class extends Migration
 {
     public function up(): void
     {
+        if (Schema::hasTable('price_alerts')) {
+            return;
+        }
+
         Schema::create('price_alerts', function (Blueprint $table) {
             $table->id();
             $table->string('symbol', 32)->index();

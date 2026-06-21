@@ -8,6 +8,10 @@ return new class extends Migration
 {
     public function up(): void
     {
+        if (Schema::hasTable('watchlist_entries')) {
+            return;
+        }
+
         Schema::create('watchlist_entries', function (Blueprint $table) {
             $table->id();
             $table->string('symbol', 32)->unique();
