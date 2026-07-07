@@ -81,3 +81,4 @@ cd backend && php artisan serve
 ## Guvenlik
 
 API anahtarlari `.env` dosyalarinda tutulur, repoya commit edilmez.
+# coinproject
